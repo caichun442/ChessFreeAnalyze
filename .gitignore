@@ -1,0 +1,10 @@
+# Packaged desktop installer / binaries (published via GitHub Releases)
+dist/
+desktop/app-payload.zip
+
+# Large Stockfish WASM binary (>50MB; bundled inside ChessPulse.exe release asset)
+engine/stockfish-19-single.wasm
+
+# OS / Editor noise
+.DS_Store
+Thumbs.db
