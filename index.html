@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChessPulse — Local Stockfish 19 Match Analysis</title>
+  <meta name="description" content="Zero-backend Chess Match Analysis powered by local Stockfish 19 WASM Web Workers. Import from Chess.com, Lichess, or PGN." />
+
+  <!-- Chessground CDN Stylesheets -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/chessground@9.2.1/assets/chessground.base.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/chessground@9.2.1/assets/chessground.brown.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/chessground@9.2.1/assets/chessground.cburnett.css" />
+
+  <!-- Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <link rel="icon" type="image/png" href="./assets/logo.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Top App Header -->
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <img src="./assets/logo.png" alt="ChessPulse Logo" />
+      </div>
+      <div class="brand-text">
+        <h1>ChessPulse</h1>
+        <span class="brand-sub">Stockfish 19 Local WASM Analyzer</span>
+      </div>
+    </div>
+
+    <div class="header-controls">
+      <div id="engine-status" class="engine-badge loading" role="status" aria-live="polite">
+        <span class="status-dot"></span>
+        <span id="engine-status-text">Loading Engine...</span>
+      </div>
+
+      <label class="toggle-chip" title="Toggle between Full Review (Depth 16) and Fast Review (Depth 12)">
+        <input type="checkbox" id="toggle-fast-review" />
+        <span class="toggle-track"></span>
+        <span class="toggle-label">Fast Review <span class="mono-dim">(D12)</span></span>
+      </label>
+
+      <button type="button" id="btn-toggle-importer" class="btn btn-primary btn-sm">
+        + Import Game
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <main class="workspace">
+    <!-- Left Column (Desktop) / Top Section (Mobile): Board + Eval Bar -->
+    <section class="board-column" aria-label="Chessboard and controls">
+      <!-- Board Toolbar above board -->
+      <div class="board-toolbar">
+        <label class="toggle-chip best-chip" title="Show Stockfish's best move arrow on the board (Shortcut: B)">
+          <input type="checkbox" id="toggle-best-move" />
+          <span class="toggle-track"></span>
+          <span class="toggle-label">Best Move</span>
+        </label>
+
+        <label class="toggle-chip threat-chip" title="Highlight hanging/undefended pieces and opponent threats (Shortcut: T)">
+          <input type="checkbox" id="toggle-threats" />
+          <span class="toggle-track"></span>
+          <span class="toggle-label">Threats</span>
+        </label>
+
+        <div id="move-callout" class="move-callout" aria-live="polite">
+          <span class="callout-placeholder">Load a game to begin analysis</span>
+        </div>
+
+        <button type="button" id="btn-flip" class="icon-btn" title="Flip Board (F)" aria-label="Flip Board">
+          ⇅
+        </button>
+
+        <div class="board-config-wrap">
+          <button
+            type="button"
+            id="btn-board-config"
+            class="icon-btn"
+            title="Board &amp; Drag Physics Settings"
+            aria-label="Board Settings"
+            aria-expanded="false"
+            aria-controls="board-config-menu"
+          >
+            ⚙
+          </button>
+
+          <div id="board-config-menu" class="config-popover hidden" role="dialog" aria-label="Board and drag settings">
+            <div class="config-header">
+              <span>Board &amp; Feel Settings</span>
+              <button type="button" id="btn-config-reset" class="btn-link">Reset</button>
+            </div>
+
+            <div class="config-field">
+              <div class="config-label-row">
+                <label for="cfg-air-drag">Air Drag Swing</label>
+                <span id="cfg-air-drag-val" class="mono-val">35%</span>
+              </div>
+              <input type="range" id="cfg-air-drag" min="0" max="100" step="5" value="35" />
+            </div>
+
+            <div class="config-field">
+              <div class="config-label-row">
+                <label for="cfg-pickup-lift">Pickup Lift</label>
+                <span id="cfg-pickup-lift-val" class="mono-val">1.08×</span>
+              </div>
+              <input type="range" id="cfg-pickup-lift" min="100" max="122" step="1" value="108" />
+            </div>
+
+            <div class="config-field">
+              <div class="config-label-row">
+                <label for="cfg-slide-speed">Move Slide Speed</label>
+                <span id="cfg-slide-speed-val" class="mono-val">220ms</span>
+              </div>
+              <input type="range" id="cfg-slide-speed" min="0" max="350" step="10" value="220" />
+            </div>
+
+            <div class="config-field">
+              <div class="config-label-row">
+                <label for="cfg-board-theme">Board Theme</label>
+              </div>
+              <div class="theme-pills" id="cfg-board-theme" role="radiogroup" aria-label="Board Theme">
+                <button type="button" class="theme-pill active" data-theme="green">Tournament</button>
+                <button type="button" class="theme-pill" data-theme="walnut">Walnut</button>
+                <button type="button" class="theme-pill" data-theme="slate">Slate</button>
+              </div>
+            </div>
+
+            <div class="config-toggles">
+              <label class="config-check">
+                <input type="checkbox" id="cfg-hover-halo" checked />
+                <span>Target square hover outline</span>
+              </label>
+              <label class="config-check">
+                <input type="checkbox" id="cfg-move-flash" checked />
+                <span>Great / Brilliant square flash</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Threat Legend (visible when Show Threats is enabled) -->
+      <div id="threat-legend" class="threat-legend hidden">
+        <span class="legend-item"><span class="legend-ring"></span>Hanging / Undefended</span>
+        <span class="legend-item"><span class="legend-dash"></span>Opponent Threat</span>
+        <span class="legend-item"><span class="legend-arrow"></span>Best Move</span>
+        <span id="threat-detail-text" class="threat-detail-text"></span>
+      </div>
+
+      <!-- Top Player Strip -->
+      <div class="player-strip" id="player-strip-top">
+        <div class="player-id">
+          <span class="color-swatch black" id="swatch-top"></span>
+          <span class="player-name" id="name-top">Black</span>
+          <span class="player-elo" id="elo-top">—</span>
+        </div>
+        <div class="player-clock" id="clock-top">--:--</div>
+      </div>
+
+      <!-- Eval Bar + Chessground Board -->
+      <div class="board-stage">
+        <div class="eval-bar" id="eval-bar" title="Normalized Evaluation (White perspective)">
+          <div class="eval-bar-fill" id="eval-bar-fill" style="height: 50%"></div>
+          <span class="eval-bar-label top" id="eval-label-top"></span>
+          <span class="eval-bar-label bottom" id="eval-label-bottom">0.0</span>
+        </div>
+
+        <div class="board-container" id="board-container">
+          <div id="board" class="cg-wrap"></div>
+          <div id="board-flash-layer" class="board-flash-layer" aria-hidden="true"></div>
+          <div id="board-hover-square" class="board-hover-square hidden" aria-hidden="true"></div>
+          <div id="board-overlay" class="board-overlay" aria-hidden="true"></div>
+          <div id="promotion-picker" class="promotion-picker hidden" role="dialog" aria-label="Choose promotion piece"></div>
+        </div>
+      </div>
+
+      <!-- Bottom Player Strip -->
+      <div class="player-strip" id="player-strip-bottom">
+        <div class="player-id">
+          <span class="color-swatch white" id="swatch-bottom"></span>
+          <span class="player-name" id="name-bottom">White</span>
+          <span class="player-elo" id="elo-bottom">—</span>
+        </div>
+        <div class="player-clock" id="clock-bottom">--:--</div>
+      </div>
+
+      <!-- Navigation & Playback Controls -->
+      <div class="nav-controls">
+        <div class="nav-buttons">
+          <button type="button" id="btn-first" class="icon-btn" title="First Move (Home)" aria-label="First Move">⏮</button>
+          <button type="button" id="btn-prev" class="icon-btn" title="Previous Move (Left Arrow)" aria-label="Previous Move">‹</button>
+          <button type="button" id="btn-play" class="icon-btn" title="Play / Pause Autoplay (Space)" aria-label="Play or Pause">▶</button>
+          <button type="button" id="btn-next" class="icon-btn" title="Next Move (Right Arrow)" aria-label="Next Move">›</button>
+          <button type="button" id="btn-last" class="icon-btn" title="Last Move (End)" aria-label="Last Move">⏭</button>
+        </div>
+        <div class="nav-right">
+          <button type="button" id="btn-exit-variation" class="btn btn-ghost btn-xs hidden" title="Return to main game line (Esc)">
+            ↩ Back to Game
+          </button>
+          <div class="ply-counter" id="ply-counter">Start Position</div>
+        </div>
+      </div>
+
+      <!-- Live Review Progress Bar -->
+      <div id="review-progress-wrap" class="progress-card">
+        <div class="progress-header">
+          <span id="review-progress-text" class="progress-text">Reviewed 0 / 0 moves</span>
+          <span id="review-depth-badge" class="depth-pill">Depth 16 · MultiPV 3</span>
+        </div>
+        <div class="progress-track">
+          <div id="review-progress-fill" class="progress-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <!-- MultiPV Top 3 Engine Lines -->
+      <div class="pv-panel" aria-label="Stockfish MultiPV lines">
+        <div class="pv-header">
+          <span>Engine Lines <span class="mono-dim">(MultiPV 3)</span></span>
+          <span id="pv-depth" class="mono-dim">—</span>
+        </div>
+        <div id="pv-lines" class="pv-lines">
+          <div class="pv-empty">Waiting for engine analysis…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Column (Desktop) / Tabbed Panels (Mobile) -->
+    <section class="analysis-column" aria-label="Match analysis panels">
+      <!-- Mobile Tab Navigation -->
+      <div class="mobile-tabs" role="tablist" aria-label="Analysis sections">
+        <button type="button" class="mobile-tab active" role="tab" aria-selected="true" data-tab="review">Review</button>
+        <button type="button" class="mobile-tab" role="tab" aria-selected="false" data-tab="charts">Charts</button>
+        <button type="button" class="mobile-tab" role="tab" aria-selected="false" data-tab="moves">Moves</button>
+        <button type="button" class="mobile-tab" role="tab" aria-selected="false" data-tab="import">Import</button>
+      </div>
+
+      <!-- Panel: One-Click Game Importer -->
+      <div class="panel-card importer-card" id="importer-panel" data-tab-group="import">
+        <div class="card-header">
+          <h2>Import Match</h2>
+          <div class="card-header-actions">
+            <button type="button" id="btn-load-sample" class="btn btn-ghost btn-xs">Load Sample Game</button>
+            <button type="button" id="btn-close-importer" class="icon-btn-sm desktop-only" title="Collapse Importer" aria-label="Collapse Importer">✕</button>
+          </div>
+        </div>
+
+        <div class="platform-selector" role="radiogroup" aria-label="Game source platform">
+          <button type="button" class="platform-btn active" data-platform="chesscom">Chess.com</button>
+          <button type="button" class="platform-btn" data-platform="lichess">Lichess</button>
+          <button type="button" class="platform-btn" data-platform="pgn">Paste PGN</button>
+        </div>
+
+        <!-- Username Import Form (Chess.com & Lichess) -->
+        <form id="username-form" class="import-form">
+          <input
+            type="text"
+            id="username-input"
+            class="text-input"
+            placeholder="Enter Chess.com username (e.g. hikaru)"
+            autocomplete="username"
+            spellcheck="false"
+          />
+          <button type="submit" id="btn-fetch-games" class="btn btn-primary">Fetch Games</button>
+        </form>
+
+        <!-- Paste PGN Form -->
+        <form id="pgn-form" class="pgn-form hidden">
+          <textarea
+            id="pgn-input"
+            class="pgn-textarea"
+            rows="5"
+            placeholder="Paste full PGN here (supports [%clk H:MM:SS] annotations)..."
+            spellcheck="false"
+          ></textarea>
+          <div class="pgn-actions">
+            <button type="submit" class="btn btn-primary">Analyze PGN</button>
+          </div>
+        </form>
+
+        <div id="import-status" class="import-status hidden" role="status"></div>
+        <div id="imported-games-list" class="imported-games-list hidden"></div>
+      </div>
+
+      <!-- Panel: Summary & Estimated Performance Rating Cards -->
+      <div class="panel-group" data-tab-group="review">
+        <div class="panel-card">
+          <div class="card-header">
+            <h2>Match Summary &amp; Estimated Rating</h2>
+            <span id="game-meta-pill" class="meta-pill">—</span>
+          </div>
+
+          <div class="summary-grid">
+            <!-- White Card -->
+            <div class="player-summary-card white-card">
+              <div class="ps-top">
+                <div class="ps-name-row">
+                  <span class="color-swatch white"></span>
+                  <span class="ps-name" id="sum-white-name">White</span>
+                </div>
+                <span class="ps-header-elo" id="sum-white-elo">1500</span>
+              </div>
+              <div class="ps-metrics">
+                <div class="metric-block">
+                  <span class="metric-label">Accuracy</span>
+                  <span class="metric-value" id="sum-white-acc">—</span>
+                </div>
+                <div class="metric-block">
+                  <span class="metric-label">Est. Perf Elo</span>
+                  <span class="metric-value perf-elo" id="sum-white-perf">—</span>
+                </div>
+              </div>
+              <div class="ps-badges" id="sum-white-badges"></div>
+            </div>
+
+            <!-- Black Card -->
+            <div class="player-summary-card black-card">
+              <div class="ps-top">
+                <div class="ps-name-row">
+                  <span class="color-swatch black"></span>
+                  <span class="ps-name" id="sum-black-name">Black</span>
+                </div>
+                <span class="ps-header-elo" id="sum-black-elo">1500</span>
+              </div>
+              <div class="ps-metrics">
+                <div class="metric-block">
+                  <span class="metric-label">Accuracy</span>
+                  <span class="metric-value" id="sum-black-acc">—</span>
+                </div>
+                <div class="metric-block">
+                  <span class="metric-label">Est. Perf Elo</span>
+                  <span class="metric-value perf-elo" id="sum-black-perf">—</span>
+                </div>
+              </div>
+              <div class="ps-badges" id="sum-black-badges"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Phase-by-Phase Breakdown -->
+        <div class="panel-card">
+          <div class="card-header">
+            <h2>Phase-by-Phase Breakdown</h2>
+            <span class="mono-dim">Opening · Middlegame · Endgame</span>
+          </div>
+          <div class="phase-grid" id="phase-grid">
+            <div class="phase-card" data-phase="opening">
+              <div class="phase-top">
+                <span class="phase-title">Opening</span>
+                <span class="phase-status-badge pending">Pending</span>
+              </div>
+              <div class="phase-range">—</div>
+              <div class="phase-stats">
+                <div><span class="phase-stat-label">Accuracy</span><strong class="phase-acc">—</strong></div>
+                <div><span class="phase-stat-label">Blunders</span><strong class="phase-blunders">0</strong></div>
+              </div>
+              <div class="phase-split">W — · B —</div>
+            </div>
+
+            <div class="phase-card" data-phase="middlegame">
+              <div class="phase-top">
+                <span class="phase-title">Middlegame</span>
+                <span class="phase-status-badge pending">Pending</span>
+              </div>
+              <div class="phase-range">—</div>
+              <div class="phase-stats">
+                <div><span class="phase-stat-label">Accuracy</span><strong class="phase-acc">—</strong></div>
+                <div><span class="phase-stat-label">Blunders</span><strong class="phase-blunders">0</strong></div>
+              </div>
+              <div class="phase-split">W — · B —</div>
+            </div>
+
+            <div class="phase-card" data-phase="endgame">
+              <div class="phase-top">
+                <span class="phase-title">Endgame</span>
+                <span class="phase-status-badge pending">Pending</span>
+              </div>
+              <div class="phase-range">—</div>
+              <div class="phase-stats">
+                <div><span class="phase-stat-label">Accuracy</span><strong class="phase-acc">—</strong></div>
+                <div><span class="phase-stat-label">Blunders</span><strong class="phase-blunders">0</strong></div>
+              </div>
+              <div class="phase-split">W — · B —</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Panel: Interactive Win% & Time Spent Charts -->
+      <div class="panel-card" data-tab-group="charts">
+        <div class="card-header">
+          <h2>Evaluation &amp; Clock Management</h2>
+          <div class="chart-legend">
+            <span class="cl-item"><i class="cl-dot tt"></i>Time Trouble</span>
+            <span class="cl-item"><i class="cl-dot rushed"></i>Rushed</span>
+          </div>
+        </div>
+
+        <div class="chart-section">
+          <div class="chart-label-row">
+            <span>Win% Advantage (White Perspective)</span>
+            <span class="mono-dim">Click graph to jump</span>
+          </div>
+          <div id="eval-chart" class="chart-box"></div>
+        </div>
+
+        <div class="chart-section">
+          <div class="chart-label-row">
+            <span>Time Spent per Move</span>
+            <span id="panic-summary-inline" class="mono-dim"></span>
+          </div>
+          <div id="time-chart" class="chart-box"></div>
+        </div>
+      </div>
+
+      <!-- Panel: Move List -->
+      <div class="panel-card move-list-card" data-tab-group="moves">
+        <div class="card-header">
+          <h2>Move List</h2>
+          <span class="mono-dim">← / → keys to step</span>
+        </div>
+        <div id="move-list" class="move-list" role="grid" aria-label="Game moves">
+          <div class="move-list-empty">No game loaded yet.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
